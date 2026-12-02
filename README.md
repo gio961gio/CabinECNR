@@ -2,7 +2,7 @@
 
 Real-time, strictly causal **Echo Cancellation & Noise Reduction (ECNR)** engine for automotive hands-free telephony and in-cabin voice assistants. **CabinECNR** combines a **Two-Path Frequency-Domain Adaptive Kalman Filter (`PBFDKF`)** linear Stage 1 with a compact causal neural post-filter (`ERB-GRU` v1 or `DeepFilter-ECNR` v2) running in pure **C++17** with **zero dynamic heap allocations** inside `processBlock()` and **`16.0 ms` algorithmic latency** (`0` lookahead).
 
-An interactive synchronized A/B/C/D listening demo and 4-panel spectrogram explorer is available in [`docs/index.html`](docs/index.html).
+An interactive synchronized A/B/C/D listening demo and 4-panel spectrogram explorer is live at **[gio961gio.github.io/CabinECNR](https://gio961gio.github.io/CabinECNR/)** (source in [`docs/index.html`](docs/index.html)).
 
 ---
 
