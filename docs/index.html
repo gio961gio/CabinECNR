@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CabinECNR — Real-Time Causal Hybrid ECNR in Pure C++17</title>
+  <meta name="description" content="Real-time causal Echo Cancellation and Noise Reduction (Two-Path PBFDKF + ERB-GRU / DeepFilter-ECNR) in zero-allocation C++17 with 16.0 ms algorithmic latency.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark">CE</span>
+        <span>CabinECNR</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#demo">A/B/C/D Demo</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#analysis">Analysis</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow">Automotive &amp; Embedded Speech DSP &middot; C++17 Zero-Alloc</p>
+        <h1>Real-time causal hybrid echo cancellation &amp; noise reduction.</h1>
+        <p class="lead">
+          <strong>CabinECNR</strong> pairs a Two-Path Frequency-Domain Adaptive Kalman Filter (<code>PBFDKF</code>, Enzner &amp; Vary) with a strictly causal neural post-filter (<strong>v1</strong> <code>ERB-GRU</code> or <strong>v2</strong> <code>DeepFilter-ECNR</code>). Built in pure C++17 with fixed-size state buffers, zero dynamic allocations inside <code>processBlock()</code>, and exact Python-to-C++ numerical parity.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#demo">Open A/B/C/D Audio Demo</a>
+          <a class="btn btn-secondary" href="https://github.com/gio961gio/CabinECNR">View Source &amp; Build Steps</a>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Algorithmic Latency</span>
+            <span class="kpi-value">16.0 ms</span>
+            <span class="kpi-sub">8 ms block + 8 ms STFT OLA, 0 lookahead</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Audio Callback Heap Alloc</span>
+            <span class="kpi-value">0 bytes</span>
+            <span class="kpi-sub">Verified via global operator new tracker</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Single-Core CPU RTF</span>
+            <span class="kpi-value">0.018 / 0.041</span>
+            <span class="kpi-sub">v1 57x &middot; v2 25x faster than real-time</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Double-Talk Whisper WER</span>
+            <span class="kpi-value">41.4% &rarr; 16.7%</span>
+            <span class="kpi-sub">Benchmark A C++ end-to-end (v1)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo">
+      <div class="wrap">
+        <p class="eyebrow">Interactive Listening Workbench</p>
+        <h2>Synchronized A / B / C / D Audio &amp; Spectrogram Comparison</h2>
+        <p class="section-intro">
+          Select an acoustic scenario and switch live between tracks while keeping exact playback position. Track C runs the lightweight <code>ERB-GRU</code> model (<code>215k</code> params); Track D runs <code>DeepFilter-ECNR</code> (<code>433k</code> params, <code>256 ms</code> Kalman tail).
+        </p>
+
+        <div class="deck">
+          <div id="clip-tabs" class="clip-tabs" role="group" aria-label="Scenario selector"></div>
+
+          <div class="clip-meta">
+            <p id="clip-desc" class="clip-desc"></p>
+            <span class="kbd-hint">Keys: Space = Play/Pause &middot; 1-4 = Switch Track</span>
+          </div>
+
+          <div id="track-grid" class="track-grid" role="group" aria-label="Processing stage selector"></div>
+
+          <div class="transport">
+            <button id="play-btn" class="play-btn" type="button">Play</button>
+            <input id="scrubber" class="scrubber" type="range" min="0" max="1000" value="0" aria-label="Playback position">
+            <span id="time-readout" class="time-readout">0:00.0 / 0:00.0</span>
+          </div>
+
+          <div id="metric-strip" class="metric-strip"></div>
+
+          <div class="spec-frame">
+            <img id="spec-img" src="assets/spectrograms/val_dt_spec.png" alt="4-panel time-frequency spectrogram comparison">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="wrap">
+        <p class="eyebrow">System Design &amp; Embedded Footprint</p>
+        <h2>Hybrid Two-Stage Signal Flow &amp; Real-Time C++17 Profiles</h2>
+        <p class="section-intro">
+          Framing is locked at <code>16 kHz</code>, <code>128-sample</code> hop (<code>8.0 ms</code>), and <code>256-point</code> periodic <code>sqrt-Hann</code> STFT. Stage 1 handles linear cabin acoustics and echo-path changes; Stage 2 suppresses nonlinear speaker distortion and residual stationary/road noise.
+        </p>
+
+        <div class="diagram-card">
+          <svg viewBox="0 0 980 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CabinECNR two-stage signal flow diagram">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#525866"/>
+              </marker>
+            </defs>
+            <rect x="12" y="24" width="150" height="58" rx="6" fill="#f2f4f7" stroke="#cbd0d8"/>
+            <text x="87" y="49" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="600" fill="#111318">Mic Input d(n)</text>
+            <text x="87" y="68" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#525866">128 smp / 8.0 ms</text>
+
+            <rect x="12" y="124" width="150" height="58" rx="6" fill="#f2f4f7" stroke="#cbd0d8"/>
+            <text x="87" y="149" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="600" fill="#111318">Far-End Ref x(n)</text>
+            <text x="87" y="168" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#525866">128 smp / 8.0 ms</text>
+
+            <line x1="162" y1="53" x2="218" y2="75" stroke="#525866" stroke-width="1.6" marker-end="url(#arr)"/>
+            <line x1="162" y1="153" x2="218" y2="118" stroke="#525866" stroke-width="1.6" marker-end="url(#arr)"/>
+
+            <rect x="224" y="42" width="236" height="114" rx="8" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+            <text x="342" y="68" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="14" font-weight="700" fill="#1d4ed8">Stage 1: Two-Path PBFDKF</text>
+            <text x="342" y="90" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12" fill="#111318">Adaptive Kalman + Pre-Whitening (0.85)</text>
+            <text x="342" y="110" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12" fill="#111318">Shadow-Copy DT + EPC Recovery</text>
+            <text x="342" y="136" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#525866">P=16 (128 ms) / P=32 (256 ms)</text>
+
+            <line x1="460" y1="72" x2="528" y2="72" stroke="#525866" stroke-width="1.6" marker-end="url(#arr)"/>
+            <text x="494" y="63" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#111318">E, y_hat</text>
+            <path d="M 87 182 L 87 196 L 494 196 L 494 128 L 528 128" fill="none" stroke="#525866" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+            <text x="292" y="191" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#525866">Causal reference X(k,t)</text>
+
+            <rect x="534" y="42" width="254" height="114" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+            <text x="661" y="68" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="14" font-weight="700" fill="#15803d">Stage 2: Causal Neural Filter</text>
+            <text x="661" y="90" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12" fill="#111318">v1: 32-ERB Features + 2xGRU(128)</text>
+            <text x="661" y="110" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="12" fill="#111318">v2: +Re/Im Coherence + 3-Tap DF (0-4 kHz)</text>
+            <text x="661" y="136" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#525866">0 lookahead &middot; 8-lane SIMD C++17</text>
+
+            <line x1="788" y1="99" x2="834" y2="99" stroke="#525866" stroke-width="1.6" marker-end="url(#arr)"/>
+
+            <rect x="840" y="66" width="128" height="66" rx="6" fill="#111318"/>
+            <text x="904" y="94" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="600" fill="#ffffff">Clean Output</text>
+            <text x="904" y="114" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#cbd0d8">16.0 ms total</text>
+          </svg>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Configuration</th>
+                <th>Linear Tail</th>
+                <th>Neural Arch &amp; Params</th>
+                <th>Weights (.bin)</th>
+                <th>Active RAM</th>
+                <th>C++ RTF (10 s)</th>
+                <th>Heap Alloc</th>
+                <th>PyTorch Parity</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>v1 &middot; <code>ERB-GRU</code></strong></td>
+                <td class="num">P=16 (128 ms)</td>
+                <td>96&rarr;2&times;GRU(128)&rarr;32 ERB (<code>214,944</code>)</td>
+                <td class="num">871.9 KB</td>
+                <td class="num">1037.9 KB</td>
+                <td class="num best">0.0176 (57x)</td>
+                <td class="num best">0 bytes</td>
+                <td class="num">&lt; 3.0e-6</td>
+              </tr>
+              <tr>
+                <td><strong>v2 &middot; <code>DeepFilter-ECNR</code></strong></td>
+                <td class="num">P=32 (256 ms)</td>
+                <td>224&rarr;2&times;GRU(160)&rarr;ERB + 64-bin 3-tap DF (<code>433,024</code>)</td>
+                <td class="num">1723.8 KB</td>
+                <td class="num">1895.5 KB</td>
+                <td class="num best">0.0406 (25x)</td>
+                <td class="num best">0 bytes</td>
+                <td class="num">&lt; 1.0e-4</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks">
+      <div class="wrap">
+        <p class="eyebrow">H2H, H2M &amp; Blind-Test Evaluation</p>
+        <h2>Quantitative Results Across Automotive &amp; Real Recordings</h2>
+        <p class="section-intro">
+          All numbers below are measured directly from compiled C++17 <code>cabin_ecnr.exe</code> WAV outputs on unseen synthetic automotive scenes (Benchmark A, 24 clips), unseen real laptop/room blind-test clips from Microsoft AEC-Challenge (Benchmark B, 12 clips), and live desktop captures.
+        </p>
+
+        <h3>Benchmark A — Controlled Automotive H2H + H2M (24 clips: 8 FE-ST, 8 NE-ST, 8 Double-Talk)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Scenario &amp; Metric</th>
+                <th>Mic Input</th>
+                <th>Solo PBFDKF (v1 P=16 / v2 P=32)</th>
+                <th>Hybrid v1 (ERB-GRU)</th>
+                <th>Hybrid v2 (DeepFilter-ECNR)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>FE-ST</strong> ERLE (&uarr;)</td>
+                <td class="num">0.00 dB</td>
+                <td class="num">4.13 dB / 3.17 dB</td>
+                <td class="num">36.99 dB</td>
+                <td class="num best">54.49 dB</td>
+              </tr>
+              <tr>
+                <td><strong>NE-ST</strong> SI-SDR / STOI (&uarr;)</td>
+                <td class="num">4.24 dB / 0.953</td>
+                <td class="num">4.24 dB / 0.953</td>
+                <td class="num best">8.91 dB / 0.961</td>
+                <td class="num">8.30 dB / 0.959</td>
+              </tr>
+              <tr>
+                <td><strong>NE-ST</strong> WB-PESQ / DNSMOS OVRL (&uarr;)</td>
+                <td class="num">1.11 / 2.09</td>
+                <td class="num">1.11 / 2.09</td>
+                <td class="num">1.61 / 2.71</td>
+                <td class="num best">1.72 / 2.76</td>
+              </tr>
+              <tr>
+                <td><strong>NE-ST</strong> Whisper <code>base.en</code> WER (&darr;)</td>
+                <td class="num">15.1%</td>
+                <td class="num">15.1%</td>
+                <td class="num best">15.1%</td>
+                <td class="num best">15.1%</td>
+              </tr>
+              <tr>
+                <td><strong>Double-Talk</strong> SI-SDR / STOI (&uarr;)</td>
+                <td class="num">0.12 dB / 0.815</td>
+                <td class="num">5.43 dB / 0.919 (P=16)</td>
+                <td class="num best">7.65 dB / 0.933</td>
+                <td class="num">5.85 dB / 0.909</td>
+              </tr>
+              <tr>
+                <td><strong>Double-Talk</strong> WB-PESQ / DNSMOS OVRL (&uarr;)</td>
+                <td class="num">1.09 / 1.83</td>
+                <td class="num">1.14 / 1.91 (P=16)</td>
+                <td class="num">1.43 / 2.45</td>
+                <td class="num best">1.41 / 2.55</td>
+              </tr>
+              <tr>
+                <td><strong>Double-Talk</strong> Whisper <code>base.en</code> WER (&darr;)</td>
+                <td class="num">41.4%</td>
+                <td class="num best">13.6% (P=16)</td>
+                <td class="num">16.7%</td>
+                <td class="num">17.9%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Benchmark B (Microsoft AEC-Challenge) &amp; Live WASAPI Hardware Captures</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Real-World Test Set</th>
+                <th>Metric</th>
+                <th>Mic Input</th>
+                <th>Solo PBFDKF</th>
+                <th>Hybrid v1</th>
+                <th>Hybrid v2</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>AEC-Challenge</strong> FE-ST (4 real clips)</td>
+                <td>ERLE (&uarr;)</td>
+                <td class="num">0.00 dB</td>
+                <td class="num">4.83 dB</td>
+                <td class="num">8.53 dB</td>
+                <td class="num best">8.59 dB</td>
+              </tr>
+              <tr>
+                <td><strong>AEC-Challenge</strong> DT (4 real clips)</td>
+                <td>DNSMOS OVRL / BAK (&uarr;)</td>
+                <td class="num">2.68 / 2.91</td>
+                <td class="num">2.70 / 3.01</td>
+                <td class="num best">2.91 / 3.57</td>
+                <td class="num">2.87 / 3.50</td>
+              </tr>
+              <tr>
+                <td><strong>Live Desk Take 1</strong> FE-ST (77.9 ms)</td>
+                <td>ERLE full / 2-8 s (&uarr;)</td>
+                <td class="num">0.00 dB</td>
+                <td class="num">4.83 / 6.90 dB</td>
+                <td class="num">35.03 / 36.86 dB</td>
+                <td class="num best">39.66 / 42.40 dB</td>
+              </tr>
+              <tr>
+                <td><strong>Live Desk Take 2</strong> DT (instant speech)</td>
+                <td>DNSMOS OVRL / far xcorr (&darr;)</td>
+                <td class="num">2.21 / 0.0969</td>
+                <td class="num">2.04 / 0.0478</td>
+                <td class="num">2.51 / 0.0415</td>
+                <td class="num best">2.67 / 0.0277</td>
+              </tr>
+              <tr>
+                <td><strong>Live Continuous Stream</strong> 4-12 s Warm</td>
+                <td>DNSMOS OVRL / SIG (&uarr;)</td>
+                <td class="num">1.15 / 1.31</td>
+                <td class="num">1.14 / &mdash;</td>
+                <td class="num">2.17 / 2.99</td>
+                <td class="num best">2.36 / 3.16</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="two-col">
+          <div class="curve-card">
+            <img src="training_curves.png" alt="CabinECNR v1 ERB-GRU training loss, FE-ST ERLE, and Double-Talk SNR validation curves">
+          </div>
+          <div class="curve-card">
+            <img src="training_curves_v2.png" alt="CabinECNR v2 DeepFilter-ECNR training loss, FE-ST ERLE, and Double-Talk SNR validation curves">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="analysis">
+      <div class="wrap">
+        <p class="eyebrow">Engineering Honesty</p>
+        <h2>Observed Failure Modes, Domain Gap &amp; Production Roadmap</h2>
+        <p class="section-intro">
+          Testing both models outside synthetic automotive mixtures exposed concrete physical bottlenecks worth isolating rather than smoothing over.
+        </p>
+
+        <div class="two-col">
+          <div class="panel-card">
+            <h3>Observed Bottlenecks Out-of-Domain</h3>
+            <ul class="panel-list">
+              <li><strong>Synthetic-to-laptop domain gap:</strong> Both checkpoints were trained on ~7-8 hours of dry anechoic LibriSpeech with synthetic RIRs and analytic <code>tanh</code>/quadratic nonlinearities. Real laptop desk rooms exhibit 400-600 ms reverberation tails and reverberant near-end speech unseen during training.</li>
+              <li><strong>Stage 1 tail length vs convergence speed:</strong> Extending Stage 1 from <code>P=16</code> (128 ms) to <code>P=32</code> (256 ms) doubles Kalman covariance degrees of freedom, slowing early convergence on short 4-8 s clips with short automotive RIRs (<code>40-80 ms</code>).</li>
+              <li><strong>Intra-band syllable gating:</strong> In scalar ERB masking (v1), residual nonlinear echo and road noise sharing an ERB band with active speech modulate at syllabic rate. Adding complex coherence features and 3-tap deep filtering (v2) reduced live far-end correlation by 33% and lifted DNSMOS, without fully matching large-scale multi-thousand-hour models.</li>
+              <li><strong>OS driver AEC &amp; multi-stream jitter:</strong> Windows OEM panels (Realtek Fortemedia SAM) hide hardware AEC upstream of user-space PortAudio/MME, while opening separate WASAPI streams shifted loopback latency by <code>+28 samples</code> (<code>1.75 ms</code>) — proving warm-starting only helps inside a single clock-locked stream.</li>
+            </ul>
+          </div>
+
+          <div class="panel-card">
+            <h3>Production Scaling Roadmap</h3>
+            <ul class="panel-list">
+              <li><strong>Modular target sizing:</strong> Keep <code>v1</code> (<code>1.0 MB</code> RAM, <code>0.018</code> RTF) for constrained automotive ECUs / low-power MCUs, and deploy <code>v2</code> (<code>1.9 MB</code> RAM, <code>0.041</code> RTF) on head-unit SoCs with longer cabin acoustics.</li>
+              <li><strong>Measured RIR &amp; reverberant near-end corpus:</strong> Train Stage 2 with measured multi-seat impulse responses, reverberant near-end speech, and real speaker amplifier captures instead of purely analytic nonlinearities.</li>
+              <li><strong>Continuous fractional delay &amp; pitch filtering:</strong> Add a continuous sub-block delay tracker ahead of Stage 1 for non-I2S host interfaces, plus explicit harmonic pitch/comb filtering to suppress inter-harmonic noise without syllabic pumping.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>CabinECNR &middot; 16 kHz / 8 ms hop / 16 ms causal latency</span>
+      <code class="footer-code">mingw32-make -C cpp &amp;&amp; pytest python/tests/ -v</code>
+      <div class="footer-links">
+        <a href="https://github.com/gio961gio/CabinECNR">GitHub Repository</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

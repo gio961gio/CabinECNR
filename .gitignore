@@ -1,0 +1,17 @@
+cpp/build/
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+__pycache__/
+.pytest_cache/
+*.py[cod]
+weights/*.pt
+weights/dnsmos/
+samples/week2_hybrid/
+samples/week3_aec_challenge/
+samples/week3_final/
+.taste-skill/
+.vscode/
+.DS_Store
